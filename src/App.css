@@ -335,27 +335,12 @@ main {
   white-space: nowrap;
 }
 
-/* Dashboard link shown in the plugin panel when signed in (the account menu
-   is hidden while embedded). */
-.embedded-dash {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  font-size: 0.85rem;
-  font-weight: 600;
-  padding: 0.4rem 0.7rem;
-  border: 1px solid var(--fe-line, var(--line));
-  border-radius: 999px;
-  color: var(--fe-navy, var(--ink));
-}
-
-.embedded-dash:hover {
-  background: var(--fe-brand-soft, #e6eef9);
-}
-
-.embedded-dash svg {
-  width: 16px;
-  height: 16px;
+/* Shown in the plugin panel instead of the Sign out button. */
+.account-note {
+  display: block;
+  padding: 0.5rem 0.75rem 0.25rem;
+  font-size: 0.75rem;
+  color: var(--fe-muted, #6b7280);
 }
 
 .account-plan {

@@ -239,7 +239,10 @@ const PLAN_NAMES = {
   bundle: 'FusionEdge + Plugin',
 }
 
-function AccountMenu() {
+// `embedded`: inside the Revit plugin panel. The session comes from the plugin,
+// whose Account window owns sign-in/out, so show the profile but no Log in link
+// and no Sign out button there.
+function AccountMenu({ embedded = false }) {
   const { user } = useAuth()
   const toast = useToast()
   const navigate = useNavigate()
@@ -271,6 +274,7 @@ function AccountMenu() {
   }, [open])
 
   if (!user) {
+    if (embedded) return null
     return (
       <Link to="/signin" className="login-btn">
         Log in
@@ -325,6 +329,7 @@ function AccountMenu() {
           <button type="button" role="menuitem" onClick={() => go('/library')}>
             Your library
           </button>
+          {!embedded && (
           <button
             type="button"
             role="menuitem"
@@ -338,6 +343,10 @@ function AccountMenu() {
           >
             Sign out
           </button>
+          )}
+          {embedded && (
+            <small className="account-note">Sign out from the plugin's Account window.</small>
+          )}
         </div>
       )}
     </div>
@@ -407,17 +416,10 @@ function Header({ onOpenMenu, menuOpen }) {
               <HeartIcon />
             </Link>
           )}
-          {/* Embedded in the plugin: hide the account menu (the sign-in link
-              and the signed-in sign-out control). The plugin's Account button
-              owns sign-in/out. Sign-up stays reachable via /signin directly. */}
-          {!EMBEDDED && !hideAccount && <AccountMenu />}
-          {/* Embedded + signed in: the account menu is hidden, so surface a
-              direct link to the dashboard (the user's one way in). */}
-          {EMBEDDED && user && !hideAccount && (
-            <Link to="/dashboard" className="embedded-dash" aria-label="Dashboard">
-              <UserIcon /> Dashboard
-            </Link>
-          )}
+          {/* In the plugin panel the session is synced from Revit, so show the
+              same profile menu, minus Log in / Sign out (the plugin's Account
+              button owns those). */}
+          {!hideAccount && <AccountMenu embedded={EMBEDDED} />}
         </div>
       </div>
     </header>
