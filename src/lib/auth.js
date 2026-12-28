@@ -116,55 +116,111 @@ export function postSessionToCimPlugin(session) {
 // — ask the plugin for its session (covers the user having signed in via the
 // plugin's own Account window before this page loaded). Returns a cleanup fn.
 // No-op outside the plugin's WebView2 panel. Pairs with postSessionToCimPlugin.
-export function listenForCimSession({ onSetSession, onSignOut } = {}) {
+export function listenForCimSession({ onSetSession, onSignOut, onRejected } = {}) {
   const bridge =
     typeof window !== 'undefined' && window.chrome && window.chrome.webview
   if (!bridge) return () => {}
 
-  const onMessage = (ev) => {
-    let msg
-    try {
-      msg = JSON.parse(ev.data)
-    } catch {
-      return
+  // Logged so the handshake can be followed in the panel's DevTools console.
+  const log = (...args) => console.info('[cim]', ...args)
+
+  // A token the site already refused (setSession failed or not a customer).
+  // The plugin re-sends the same token on every request; ignore it so a
+  // rejected account doesn't loop sign-in -> sign-out or repeat the toast.
+  let rejectedToken = null
+
+  const onMessage = async (ev) => {
+    // WebView2 delivers a string for PostWebMessageAsString and an already
+    // parsed object for PostWebMessageAsJson — accept both.
+    let msg = ev.data
+    if (typeof msg === 'string') {
+      try {
+        msg = JSON.parse(msg)
+      } catch {
+        log('ignored non-JSON message from plugin')
+        return
+      }
     }
-    if (msg?.type === 'cim-set-session' && msg.access_token) {
+    if (!msg || typeof msg !== 'object') return
+
+    if (msg.type === 'cim-set-session') {
+      if (!msg.access_token || !msg.refresh_token) {
+        log('cim-set-session is missing access_token or refresh_token')
+        return
+      }
+      if (msg.access_token === rejectedToken) return
+      log('received session from plugin')
+
       // On every load inside the panel we request a session, so the plugin
       // re-pushes cim-set-session even when we're already signed in as that
       // user. Only announce (toast) a genuine transition — no prior session, or
       // a different user — so a plain page refresh doesn't fire a sign-in toast.
-      supabase.auth.getUser().then(({ data: before }) => {
-        const prevId = before?.user?.id ?? null
-        supabase.auth
-          .setSession({
-            access_token: msg.access_token,
-            refresh_token: msg.refresh_token,
-          })
-          .then(({ data, error }) => {
-            if (error) return
-            const newId = data?.user?.id ?? null
-            if (newId && newId !== prevId) onSetSession?.()
-          })
+      const { data: before } = await supabase.auth.getSession()
+      const prevId = before?.session?.user?.id ?? null
+
+      const { data, error } = await supabase.auth.setSession({
+        access_token: msg.access_token,
+        refresh_token: msg.refresh_token,
       })
+      if (error || !data?.user) {
+        log('plugin session was refused by Supabase:', error?.message)
+        rejectedToken = msg.access_token
+        onRejected?.('expired')
+        return
+      }
+
+      // useAuth's onAuthStateChange signs non-customers out; say why here,
+      // since otherwise the panel just silently stays signed out.
+      if (!(await isCustomerAccount(data.user.id))) {
+        log('plugin account is not a customer account; signed out')
+        rejectedToken = msg.access_token
+        onRejected?.('not-customer')
+        return
+      }
+
+      log('signed in from plugin as', data.user.email)
+      if (data.user.id !== prevId) onSetSession?.()
     }
+
     // Mirror a sign-out initiated in the plugin's own Account window.
-    if (msg?.type === 'cim-sign-out') {
-      supabase.auth.signOut().then(() => onSignOut?.())
+    if (msg.type === 'cim-sign-out') {
+      log('plugin signed out')
+      await supabase.auth.signOut()
+      onSignOut?.()
     }
   }
 
-  bridge.addEventListener('message', onMessage)
-
-  // If we're in the panel and not signed in yet, ask the plugin for its session.
-  supabase.auth.getSession().then(({ data }) => {
-    if (!data.session) {
-      try {
-        bridge.postMessage(JSON.stringify({ type: 'cim-request-session' }))
-      } catch { /* ignore */ }
+  // Ask the plugin for its session whenever we're signed out: on load, and
+  // again when the panel regains focus or becomes visible (covers the plugin
+  // not being ready at load, and signing in to Revit after the panel opened).
+  // Throttled so focus flicker doesn't spam the plugin.
+  let lastAsk = 0
+  const requestIfSignedOut = async () => {
+    if (Date.now() - lastAsk < 3000) return
+    lastAsk = Date.now()
+    const { data } = await supabase.auth.getSession()
+    if (data.session) return
+    log('signed out; requesting session from plugin')
+    try {
+      bridge.postMessage(JSON.stringify({ type: 'cim-request-session' }))
+    } catch (e) {
+      log('could not message plugin:', e)
     }
-  })
+  }
+  const onVisible = () => {
+    if (document.visibilityState === 'visible') requestIfSignedOut()
+  }
 
-  return () => bridge.removeEventListener('message', onMessage)
+  bridge.addEventListener('message', onMessage)
+  window.addEventListener('focus', requestIfSignedOut)
+  document.addEventListener('visibilitychange', onVisible)
+  requestIfSignedOut()
+
+  return () => {
+    bridge.removeEventListener('message', onMessage)
+    window.removeEventListener('focus', requestIfSignedOut)
+    document.removeEventListener('visibilitychange', onVisible)
+  }
 }
 
 // SIMULATION ONLY — activate a plan for the signed-in user with no payment,

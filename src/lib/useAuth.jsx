@@ -4,6 +4,7 @@ import { useToast } from './toast'
 import {
   AuthContext,
   isCustomerAccount,
+  NOT_CUSTOMER_MESSAGE,
   postSessionToCimPlugin,
   listenForCimSession,
 } from './auth'
@@ -66,6 +67,12 @@ export function AuthProvider({ children }) {
         toastRef.current.success('Signed in from the Revit plugin.'),
       onSignOut: () =>
         toastRef.current.success('Signed out from the Revit plugin.'),
+      onRejected: (reason) =>
+        toastRef.current.error(
+          reason === 'not-customer'
+            ? NOT_CUSTOMER_MESSAGE
+            : 'Your Revit sign-in has expired. Sign in again from the plugin.'
+        ),
     })
 
     return () => {
